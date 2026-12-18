@@ -210,32 +210,27 @@ int PlanningGraph::calculateJointSolutions(const TrajectoryPtPtr* points, const 
                                            std::vector<std::vector<std::vector<double>>>& poses) const
 {
   poses.resize(count);
-  int success = count;
 
-// #pragma omp parallel for shared(success)
+#pragma omp parallel for schedule(dynamic)
   for (std::size_t i = 0; i < count; ++i)
   {
-    if (i < success)
+    std::vector<std::vector<double>> joint_poses;
+    points[i]->getJointPoses(*robot_model_, joint_poses);
+    if (joint_poses.empty())
     {
-      std::vector<std::vector<double>> joint_poses;
-      points[i]->getJointPoses(*robot_model_, joint_poses);
+      RCLCPP_ERROR_STREAM(rclcpp::get_logger("descartes_planner"),
+                          __FUNCTION__ << ": IK failed for input trajectory point with ID = " << points[i]->getID());
+    }
+    poses[i] = std::move(joint_poses);
+  }
 
-      if (joint_poses.empty())
-      {
-        RCLCPP_ERROR_STREAM(rclcpp::get_logger("descartes_planner"),__FUNCTION__ << ": IK failed for input trajectory point with ID = " << points[i]->getID());
-
-      // #pragma omp critical
-      {
-        if (i < success)
-        {
-        success = i;
-}
-      }
-
-        points[i]->getJointPoses(*robot_model_, joint_poses);
-      }
-
-      poses[i] = std::move(joint_poses);
+  int success = static_cast<int>(count);
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    if (poses[i].empty())
+    {
+      success = static_cast<int>(i);
+      break;
     }
   }
 

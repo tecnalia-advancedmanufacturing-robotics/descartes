@@ -24,9 +24,11 @@
 
 #include <moveit/robot_model/robot_model.hpp>
 #include <moveit/robot_model_loader/robot_model_loader.hpp>
+#include <moveit/planning_scene/planning_scene.hpp>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.hpp>
 #include <moveit_msgs/msg/display_robot_state.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <mutex>
 #include <string>
 
 namespace descartes_moveit
@@ -168,6 +170,9 @@ protected:
    * @brief Planning scene monitor (used to update internal planning scene)
    */
   mutable planning_scene_monitor::PlanningSceneMonitorPtr planning_scene_monitor_;
+
+  mutable std::mutex snapshot_mutex_;
+  mutable planning_scene::PlanningScenePtr collision_snapshot_;
 
   /**
    * @brief Publisher for colliding robot states

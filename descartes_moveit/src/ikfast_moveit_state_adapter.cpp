@@ -152,9 +152,12 @@ bool descartes_moveit::IkFastMoveitStateAdapter::getAllIK(const Eigen::Isometry3
   kinematics::KinematicsQueryOptions options;  // defaults are reasonable as of Indigo
 
   auto clock = rclcpp::Clock();
-  if (!solver->getPositionIK(poses, dummy_seed, joint_results, result, options))
   {
-    return false;
+    std::lock_guard<std::mutex> lock(ik_mutex_);
+    if (!solver->getPositionIK(poses, dummy_seed, joint_results, result, options))
+    {
+      return false;
+    }
   }
 
 
@@ -195,8 +198,11 @@ bool descartes_moveit::IkFastMoveitStateAdapter::getFK(const std::vector<double>
   if (!isValid(joint_pose))
     return false;
 
-  if (!solver->getPositionFK(tip_frame, joint_pose, output))
-    return false;
+  {
+    std::lock_guard<std::mutex> lock(ik_mutex_);
+    if (!solver->getPositionFK(tip_frame, joint_pose, output))
+      return false;
+  }
 
   tf2::fromMsg(output[0], pose);  // pose in frame of IkFast base
   pose = world_to_base_.frame * pose * tool0_to_tip_.frame_inv;

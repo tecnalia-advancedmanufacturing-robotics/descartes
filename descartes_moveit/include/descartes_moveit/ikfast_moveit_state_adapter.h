@@ -21,6 +21,8 @@
 
 #include "descartes_moveit/moveit_state_adapter.h"
 
+#include <mutex>
+
 namespace descartes_moveit
 {
 class IkFastMoveitStateAdapter : public descartes_moveit::MoveitStateAdapter
@@ -68,6 +70,8 @@ protected:
    * of the IKFast solver and the base of the MoveIt move group.
    */
   descartes_core::Frame world_to_base_;
+
+  mutable std::mutex ik_mutex_;
 };
 
 }  // end namespace 'descartes_moveit'

@@ -28,6 +28,7 @@
 #include <tf2_eigen/tf2_eigen.hpp>
 #include <random_numbers/random_numbers.h>
 #include <sstream>
+#include <mutex>
 
 const static int SAMPLE_ITERATIONS = 10;
 
@@ -253,26 +254,40 @@ bool MoveitStateAdapter::isInCollision(const std::vector<double>& joint_pose, bo
   bool in_collision = false;
   if (check_collisions_)
   {
-    std::unique_ptr<planning_scene_monitor::LockedPlanningSceneRO> ls(new planning_scene_monitor::LockedPlanningSceneRO(planning_scene_monitor_));
+    thread_local const void* tls_owner = nullptr;
+    thread_local planning_scene::PlanningScenePtr tls_snapshot;
+    thread_local planning_scene::PlanningScenePtr tls_scene;
+    thread_local moveit::core::RobotStatePtr tls_state;
 
-    // Check if we successfully got a locked planning scene
-    if (!(*ls))
     {
-      CONSOLE_BRIDGE_logError("MoveitStateAdapter.isInCollision: Failed to secure a locked planning scene. Has the planing scene monitor been correctly initialized?");
-      return false;
+      std::lock_guard<std::mutex> lock(snapshot_mutex_);
+      if (!collision_snapshot_)
+      {
+        planning_scene_monitor::LockedPlanningSceneRO ls(planning_scene_monitor_);
+        if (!ls)
+        {
+          CONSOLE_BRIDGE_logError("MoveitStateAdapter.isInCollision: Failed to secure a locked planning scene. Has the planing scene monitor been correctly initialized?");
+          return false;
+        }
+        collision_snapshot_ = planning_scene::PlanningScene::clone(ls.operator->());
+      }
+      if (!tls_scene || tls_owner != this || tls_snapshot != collision_snapshot_)
+      {
+        tls_scene = planning_scene::PlanningScene::clone(collision_snapshot_);
+        tls_state = std::make_shared<moveit::core::RobotState>(collision_snapshot_->getCurrentState());
+        tls_owner = this;
+        tls_snapshot = collision_snapshot_;
+      }
     }
 
-    // Seed with current state in case their are joints outside of the planning group
-    moveit::core::RobotState robot_state_copy = (*ls)->getCurrentState();
-    robot_state_copy.setJointGroupPositions(group_name_, joint_pose);
-
-    // If the state is colliding return false
-    in_collision = (*ls)->isStateColliding(robot_state_copy, group_name_, false);
+    tls_state->setJointGroupPositions(group_name_, joint_pose);
+    tls_state->update();
+    in_collision = tls_scene->isStateColliding(*tls_state, group_name_, false);
 
     if (in_collision && explain)
     {
       collision_detection::CollisionResult::ContactMap colliding_pairs;
-      (*ls)->getCollidingPairs(colliding_pairs, robot_state_copy, group_name_);
+      tls_scene->getCollidingPairs(colliding_pairs, *tls_state, group_name_);
       for (const auto& pair : colliding_pairs)
       {
         ostream << "Collision between: " << pair.first.first << " and " << pair.first.second << std::endl;
@@ -280,7 +295,7 @@ bool MoveitStateAdapter::isInCollision(const std::vector<double>& joint_pose, bo
 
       // Publish the colliding robot state
       moveit_msgs::msg::DisplayRobotState display_state_msg;
-      moveit::core::robotStateToRobotStateMsg(robot_state_copy, display_state_msg.state);
+      moveit::core::robotStateToRobotStateMsg(*tls_state, display_state_msg.state);
       collision_state_publisher_->publish(display_state_msg);
       CONSOLE_BRIDGE_logDebug("Published colliding robot state");
     }
@@ -403,6 +418,8 @@ void MoveitStateAdapter::setState(const moveit::core::RobotState& state)
   *robot_state_ = state;
   robot_state_->update();
   planning_scene_monitor::LockedPlanningSceneRW(planning_scene_monitor_)->setCurrentState(state);
+  std::lock_guard<std::mutex> lock(snapshot_mutex_);
+  collision_snapshot_.reset();
 }
 
 bool MoveitStateAdapter::getCurrentRobotState() const
